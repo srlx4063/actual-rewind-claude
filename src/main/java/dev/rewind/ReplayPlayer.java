@@ -20,6 +20,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.phys.Vec3;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -77,7 +78,15 @@ public final class ReplayPlayer {
                         Rewind.message("That replay is empty.");
                         return;
                     }
-                    ReplayPlayer player = new ReplayPlayer(mc, data);
+                    List<Packet<?>> restore;
+                    try {
+                        // Remember the host world so we can put you back in it when the replay ends.
+                        restore = Recorder.buildSnapshot(false);
+                    } catch (Throwable t) {
+                        Rewind.LOGGER.warn("Rewind: could not snapshot the host world; exit will return to the title screen", t);
+                        restore = null;
+                    }
+                    ReplayPlayer player = new ReplayPlayer(mc, data, restore);
                     current = player;
                     player.seek(0);
                 }));
@@ -86,9 +95,27 @@ public final class ReplayPlayer {
     /** Leaves the replay and returns to the title screen (the host world is left unchanged on disk). */
     public static void exit() {
         Minecraft mc = Minecraft.getInstance();
-        if (current == null) return;
-        current = null; // stop swallowing network traffic so the disconnect can go through normally
+        ReplayPlayer replay = current;
+        if (replay == null) return;
+        current = null; // stop swallowing network traffic
         if (mc.level == null) return;
+
+        // Preferred: put the player back into the world they were in before the replay.
+        if (replay.restore != null) {
+            try {
+                ClientPacketListener listener = mc.getConnection();
+                if (listener != null) {
+                    for (Packet<?> packet : replay.restore) {
+                        handle(packet, listener);
+                    }
+                    mc.setScreen(null);
+                    Rewind.message("Replay closed.");
+                    return;
+                }
+            } catch (Throwable t) {
+                Rewind.LOGGER.error("Rewind: could not restore the host world, quitting to title instead", t);
+            }
+        }
 
         // Use the game's own "Save and Quit to Title" button so we take exactly the vanilla exit path.
         PauseScreen pause = new PauseScreen(true);
@@ -122,9 +149,12 @@ public final class ReplayPlayer {
     private float speed = 1.0F;
     private float accumulator;
 
-    private ReplayPlayer(Minecraft mc, ReplayFile.Data data) {
+    private final List<Packet<?>> restore;
+
+    private ReplayPlayer(Minecraft mc, ReplayFile.Data data, List<Packet<?>> restore) {
         this.mc = mc;
         this.data = data;
+        this.restore = restore;
     }
 
     public int position() {

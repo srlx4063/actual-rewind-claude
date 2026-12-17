@@ -47,6 +47,7 @@ import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Date;
 import java.util.EnumMap;
 import java.util.EnumSet;
@@ -240,7 +241,7 @@ public final class Recorder {
     // snapshot (main thread)
 
     private void takeSnapshot() {
-        List<Packet<?>> snapshot = buildSnapshot();
+        List<Packet<?>> snapshot = buildSnapshot(true);
         synchronized (this) {
             for (Packet<?> p : snapshot) {
                 try {
@@ -261,9 +262,22 @@ public final class Recorder {
         lyRot = me.getYRot();
         lxRot = me.getXRot();
         lHead = me.getYHeadRot();
+
+        // prime "last sent" equipment so the first tick doesn't resend it
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            lastEquipment.put(slot, me.getItemBySlot(slot).copy());
+        }
+        me.getEntityData().packDirty(); // clear dirty flags, the snapshot already has full state
     }
 
-    private List<Packet<?>> buildSnapshot() {
+    /**
+     * Builds a "login-like" packet list from the client's current world state.
+     *
+     * @param recording true: for a recording (viewer camera id, your player becomes a remote player);
+     *                  false: to restore this same world onto the real local player after a replay.
+     */
+    static List<Packet<?>> buildSnapshot(boolean recording) {
+        Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         LocalPlayer me = mc.player;
         ClientPacketListener conn = mc.getConnection();
@@ -282,7 +296,7 @@ public final class Recorder {
                 Optional.empty(),
                 0);
         out.add(new ClientboundLoginPacket(
-                CAMERA_ID, false, Set.of(level.dimension()), 100,
+                recording ? CAMERA_ID : me.getId(), level.getLevelData().isHardcore(), Set.of(level.dimension()), 100,
                 viewDistance, viewDistance, false, true, false, spawn, false));
 
         // where the viewer's camera starts: at the recorded player
@@ -307,7 +321,8 @@ public final class Recorder {
 
         // tab list / player profiles (needed before player entities can spawn)
         List<ClientboundPlayerInfoUpdatePacket.Entry> entries = new ArrayList<>();
-        for (PlayerInfo info : conn.getOnlinePlayers()) {
+        Collection<PlayerInfo> onlinePlayers = recording ? conn.getOnlinePlayers() : List.<PlayerInfo>of();
+        for (PlayerInfo info : onlinePlayers) {
             GameProfile profile = info.getProfile();
             if (profile.getId().equals(me.getUUID())) {
                 profile = remapProfile(profile);
@@ -316,7 +331,7 @@ public final class Recorder {
                     profile.getId(), profile, true, info.getLatency(), info.getGameMode(),
                     info.getTabListDisplayName(), null));
         }
-        if (!entries.isEmpty()) {
+        if (recording && !entries.isEmpty()) {
             out.add(playerInfoPacket(
                     EnumSet.of(
                             ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
@@ -336,16 +351,12 @@ public final class Recorder {
             if (e == me) continue;
             addEntity(out, e, e.getUUID());
         }
-        addEntity(out, me, remapUuid(me.getUUID()));
+        if (recording) {
+            addEntity(out, me, remapUuid(me.getUUID()));
+        }
         for (Entity e : all) {
             if (e.isVehicle()) out.add(new ClientboundSetPassengersPacket(e));
         }
-
-        // prime "last sent" equipment so the first tick doesn't resend it
-        for (EquipmentSlot slot : EquipmentSlot.values()) {
-            lastEquipment.put(slot, me.getItemBySlot(slot).copy());
-        }
-        me.getEntityData().packDirty(); // clear dirty flags, the snapshot already has full state
         return out;
     }
 
