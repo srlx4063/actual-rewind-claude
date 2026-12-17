@@ -1,6 +1,7 @@
 package dev.rewind;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
@@ -127,7 +128,8 @@ public final class ReplayPlayer {
                         Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT);
                 mc.createWorldOpenFlows().createFreshLevel(HOST_ID, settings,
                         new WorldOptions(0L, false, false),
-                        WorldPresets::createFlatWorldDimensions,
+                        registries -> registries.registryOrThrow(Registries.WORLD_PRESET)
+                                .getHolderOrThrow(WorldPresets.FLAT).value().createWorldDimensions(),
                         new TitleScreen());
             }
         } catch (Throwable t) {
