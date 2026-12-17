@@ -1,6 +1,7 @@
 package dev.rewind;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.authlib.yggdrasil.ProfileResult;
 import com.mojang.datafixers.util.Pair;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -402,6 +403,19 @@ public final class Recorder {
     private static GameProfile remapProfile(GameProfile original) {
         GameProfile copy = new GameProfile(remapUuid(original.getId()), original.getName());
         copy.getProperties().putAll(original.getProperties()); // keeps the skin
+        if (!copy.getProperties().containsKey("textures")) {
+            // Singleplayer profiles often carry no skin data (the game looks it up by UUID, which
+            // fails for our remapped UUID), so fetch the signed skin data for the real UUID now.
+            try {
+                ProfileResult result = Minecraft.getInstance()
+                        .getMinecraftSessionService().fetchProfile(original.getId(), true);
+                if (result != null) {
+                    copy.getProperties().putAll(result.profile().getProperties());
+                }
+            } catch (Throwable t) {
+                Rewind.LOGGER.warn("Rewind: could not fetch skin data, recorded player may show a default skin", t);
+            }
+        }
         return copy;
     }
 }
