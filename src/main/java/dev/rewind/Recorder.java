@@ -39,7 +39,10 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
+import net.minecraft.server.level.ServerPlayer;
+
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -266,7 +269,7 @@ public final class Recorder {
         List<Packet<?>> out = new ArrayList<>();
         int viewDistance = Math.max(2, mc.options.getEffectiveRenderDistance());
 
-        boolean flat = level.getLevelData() instanceof ClientLevel.ClientLevelData d && d.isFlat();
+        boolean flat = false; // only affects the sky horizon height in superflat worlds
         CommonPlayerSpawnInfo spawn = new CommonPlayerSpawnInfo(
                 level.dimensionTypeRegistration(),
                 level.dimension(),
@@ -313,7 +316,7 @@ public final class Recorder {
                     info.getTabListDisplayName(), null));
         }
         if (!entries.isEmpty()) {
-            out.add(new ClientboundPlayerInfoUpdatePacket(
+            out.add(playerInfoPacket(
                     EnumSet.of(
                             ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
                             ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LISTED,
@@ -343,6 +346,24 @@ public final class Recorder {
         }
         me.getEntityData().packDirty(); // clear dirty flags, the snapshot already has full state
         return out;
+    }
+
+    /**
+     * Vanilla only exposes constructors that take ServerPlayer objects, which don't exist on the client.
+     * Build the packet with an empty player list, then swap in our own entries.
+     */
+    private static Packet<?> playerInfoPacket(EnumSet<ClientboundPlayerInfoUpdatePacket.Action> actions,
+                                              List<ClientboundPlayerInfoUpdatePacket.Entry> entries) {
+        ClientboundPlayerInfoUpdatePacket packet =
+                new ClientboundPlayerInfoUpdatePacket(actions, List.<ServerPlayer>of());
+        try {
+            Field field = ClientboundPlayerInfoUpdatePacket.class.getDeclaredField("entries");
+            field.setAccessible(true);
+            field.set(packet, entries);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not build player info packet", e);
+        }
+        return packet;
     }
 
     private static void addEntity(List<Packet<?>> out, Entity e, UUID uuid) {
