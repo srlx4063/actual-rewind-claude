@@ -1,7 +1,10 @@
 package dev.rewind;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
+import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
@@ -84,12 +87,23 @@ public final class ReplayPlayer {
     public static void exit() {
         Minecraft mc = Minecraft.getInstance();
         if (current == null) return;
-        current = null;
-        if (mc.level != null) {
-            mc.level.disconnect();
-            mc.disconnect(new GenericMessageScreen(Component.translatable("menu.savingLevel")));
-            mc.setScreen(new TitleScreen());
+        current = null; // stop swallowing network traffic so the disconnect can go through normally
+        if (mc.level == null) return;
+
+        // Use the game's own "Save and Quit to Title" button so we take exactly the vanilla exit path.
+        PauseScreen pause = new PauseScreen(true);
+        mc.setScreen(pause);
+        String label = Component.translatable("menu.returnToMenu").getString();
+        for (GuiEventListener child : pause.children()) {
+            if (child instanceof Button button && button.getMessage().getString().equals(label)) {
+                button.onPress();
+                return;
+            }
         }
+        // Fallback if the button could not be found
+        mc.level.disconnect();
+        mc.disconnect(new GenericMessageScreen(Component.translatable("menu.savingLevel")));
+        mc.setScreen(new TitleScreen());
     }
 
     /** Called when the connection closes for any reason. */

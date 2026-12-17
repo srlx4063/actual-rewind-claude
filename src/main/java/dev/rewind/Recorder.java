@@ -405,7 +405,18 @@ public final class Recorder {
         copy.getProperties().putAll(original.getProperties()); // keeps the skin
         if (!copy.getProperties().containsKey("textures")) {
             // Singleplayer profiles often carry no skin data (the game looks it up by UUID, which
-            // fails for our remapped UUID), so fetch the signed skin data for the real UUID now.
+            // fails for our remapped UUID). First reuse the signed profile the game already fetched
+            // at startup (no network request), then fall back to asking Mojang.
+            try {
+                GameProfile own = Minecraft.getInstance().getGameProfile();
+                if (own != null && own.getId().equals(original.getId())) {
+                    copy.getProperties().putAll(own.getProperties());
+                }
+            } catch (Throwable t) {
+                Rewind.LOGGER.warn("Rewind: could not read the game's own profile", t);
+            }
+        }
+        if (!copy.getProperties().containsKey("textures")) {
             try {
                 ProfileResult result = Minecraft.getInstance()
                         .getMinecraftSessionService().fetchProfile(original.getId(), true);
@@ -416,6 +427,7 @@ public final class Recorder {
                 Rewind.LOGGER.warn("Rewind: could not fetch skin data, recorded player may show a default skin", t);
             }
         }
+        Rewind.LOGGER.info("Rewind: recorded player skin data found: {}", copy.getProperties().containsKey("textures"));
         return copy;
     }
 }

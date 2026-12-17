@@ -53,9 +53,15 @@ public class Rewind {
 
     private static void onPauseScreen(ScreenEvent.Init.Post event) {
         if (event.getScreen() instanceof PauseScreen screen) {
-            event.addListener(Button.builder(Component.literal("Replays"),
-                            b -> Minecraft.getInstance().setScreen(new ReplayListScreen(screen)))
-                    .bounds(6, 6, 80, 20).build());
+            if (ReplayPlayer.isActive()) {
+                event.addListener(Button.builder(Component.literal("Exit Replay"),
+                                b -> ReplayPlayer.exit())
+                        .bounds(6, 6, 100, 20).build());
+            } else {
+                event.addListener(Button.builder(Component.literal("Replays"),
+                                b -> Minecraft.getInstance().setScreen(new ReplayListScreen(screen)))
+                        .bounds(6, 6, 80, 20).build());
+            }
         }
     }
 
