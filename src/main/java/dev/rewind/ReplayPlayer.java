@@ -16,11 +16,17 @@ import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundLoginPacket;
 import net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.LevelSettings;
+import net.minecraft.world.level.WorldDataConfiguration;
+import net.minecraft.world.level.levelgen.WorldOptions;
+import net.minecraft.world.level.levelgen.presets.WorldPresets;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
 
 import java.nio.file.Path;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -41,22 +47,119 @@ public final class ReplayPlayer {
         return current;
     }
 
-    /** Loads the file in the background, then starts playback on the main thread. */
+    /** Folder name of the built-in flat world that replays are played inside. */
+    public static final String HOST_ID = "RewindReplayHost";
+
+    private static Path pendingReplay;
+    private static String pendingOrigin;
+
+    /** Folder name of the singleplayer world we're in, or null if not in one. */
+    private static String currentWorldId(Minecraft mc) {
+        try {
+            if (mc.level == null || mc.getSingleplayerServer() == null) return null;
+            return mc.getSingleplayerServer().getWorldPath(LevelResource.ROOT)
+                    .normalize().getFileName().toString();
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /**
+     * Watch a replay from anywhere (title screen or inside a world). Replays always play inside the
+     * built-in host world; if you're somewhere else we switch there first and switch back afterwards.
+     */
     public static void start(Path file) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null) {
-            Rewind.message("Load a singleplayer world first, then open the replay from inside it.");
-            return;
-        }
-        if (!mc.isLocalServer()) {
-            Rewind.message("Replays can only be watched from inside a singleplayer world.");
-            return;
-        }
         if (current != null) {
             Rewind.message("Exit the current replay first.");
             return;
         }
         Recorder.stop();
+
+        String here = currentWorldId(mc);
+        if (mc.level != null && here == null) {
+            Rewind.message("Leave the server first, replays are watched from a singleplayer world.");
+            return;
+        }
+        if (HOST_ID.equals(here)) {
+            begin(file, null);
+            return;
+        }
+
+        // Not in the host world: remember where we came from, leave, and open the host world.
+        pendingReplay = file;
+        pendingOrigin = here;
+        Rewind.message("Switching to the replay world...");
+        if (mc.level != null) {
+            if (!quitToTitle(mc)) {
+                pendingReplay = null;
+                pendingOrigin = null;
+                return;
+            }
+        }
+        openHost(mc);
+    }
+
+    /** Called every client tick: starts a queued replay once the host world has finished loading. */
+    public static void tickPending() {
+        if (pendingReplay == null) return;
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null || mc.player == null || mc.getSingleplayerServer() == null) return;
+        if (!HOST_ID.equals(currentWorldId(mc))) return;
+        if (mc.player.tickCount < 40) return; // let the world finish loading
+        Path file = pendingReplay;
+        String origin = pendingOrigin;
+        pendingReplay = null;
+        pendingOrigin = null;
+        begin(file, origin);
+    }
+
+    private static void openHost(Minecraft mc) {
+        try {
+            if (mc.getLevelSource().levelExists(HOST_ID)) {
+                mc.createWorldOpenFlows().openWorld(HOST_ID, () -> {
+                    pendingReplay = null;
+                    pendingOrigin = null;
+                    mc.setScreen(new TitleScreen());
+                });
+            } else {
+                LevelSettings settings = new LevelSettings("Rewind Replay Host", GameType.CREATIVE, false,
+                        Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT);
+                mc.createWorldOpenFlows().createFreshLevel(HOST_ID, settings,
+                        new WorldOptions(0L, false, false),
+                        WorldPresets::createFlatWorldDimensions,
+                        new TitleScreen());
+            }
+        } catch (Throwable t) {
+            Rewind.LOGGER.error("Rewind: could not open or create the replay world", t);
+            pendingReplay = null;
+            pendingOrigin = null;
+            Rewind.message("Could not create the replay world. Make a flat creative world with the folder name "
+                    + HOST_ID + " and try again.");
+        }
+    }
+
+    /** Save and quit to title using the game's own pause-menu button. @return false if it couldn't. */
+    private static boolean quitToTitle(Minecraft mc) {
+        if (mc.level == null) return true;
+        PauseScreen pause = new PauseScreen(true);
+        mc.setScreen(pause);
+        String label = Component.translatable("menu.returnToMenu").getString();
+        for (GuiEventListener child : pause.children()) {
+            if (child instanceof Button button && button.getMessage().getString().equals(label)) {
+                button.onPress(); // vanilla save-and-quit, which also stops the integrated server
+                return true;
+            }
+        }
+        mc.level.disconnect();
+        mc.disconnect(new GenericMessageScreen(Component.translatable("menu.savingLevel")));
+        mc.setScreen(new TitleScreen());
+        return true;
+    }
+
+    /** Loads the file in the background, then starts playback on the main thread (we're in the host world). */
+    private static void begin(Path file, String origin) {
+        Minecraft mc = Minecraft.getInstance();
         mc.setScreen(null);
         Rewind.message("Loading replay...");
         CompletableFuture
@@ -73,64 +176,32 @@ public final class ReplayPlayer {
                         Rewind.message("Could not read replay: " + error.getCause());
                         return;
                     }
-                    if (mc.level == null || !mc.isLocalServer()) return;
+                    if (mc.level == null || mc.getSingleplayerServer() == null) return;
                     if (data.frames.isEmpty()) {
                         Rewind.message("That replay is empty.");
                         return;
                     }
-                    List<Packet<?>> restore;
-                    try {
-                        // Remember the host world so we can put you back in it when the replay ends.
-                        restore = Recorder.buildSnapshot(false);
-                    } catch (Throwable t) {
-                        Rewind.LOGGER.warn("Rewind: could not snapshot the host world; exit will return to the title screen", t);
-                        restore = null;
-                    }
-                    ReplayPlayer player = new ReplayPlayer(mc, data, restore);
+                    ReplayPlayer player = new ReplayPlayer(mc, data, origin);
                     current = player;
                     player.seek(0);
                 }));
     }
 
-    /** Leaves the replay and returns to the title screen (the host world is left unchanged on disk). */
+    /** Leaves the replay: back to the world you came from, or to the title screen. */
     public static void exit() {
         Minecraft mc = Minecraft.getInstance();
         ReplayPlayer replay = current;
         if (replay == null) return;
         current = null; // stop swallowing network traffic
-        if (mc.level == null) return;
-
-        // Preferred: put the player back into the world they were in before the replay.
-        if (replay.restore != null) {
+        quitToTitle(mc);
+        if (replay.worldId != null) {
+            // Reload the world you were in from disk, so the server re-sends everything (modded entities included).
             try {
-                ClientPacketListener listener = mc.getConnection();
-                if (listener != null) {
-                    for (Packet<?> packet : replay.restore) {
-                        handle(packet, listener);
-                    }
-                    mc.setScreen(null);
-                    Rewind.message("Replay closed.");
-                    return;
-                }
+                mc.createWorldOpenFlows().openWorld(replay.worldId, () -> mc.setScreen(new TitleScreen()));
             } catch (Throwable t) {
-                Rewind.LOGGER.error("Rewind: could not restore the host world, quitting to title instead", t);
+                Rewind.LOGGER.error("Rewind: could not reopen the world", t);
             }
         }
-
-        // Use the game's own "Save and Quit to Title" button so we take exactly the vanilla exit path.
-        PauseScreen pause = new PauseScreen(true);
-        mc.setScreen(pause);
-        String label = Component.translatable("menu.returnToMenu").getString();
-        for (GuiEventListener child : pause.children()) {
-            if (child instanceof Button button && button.getMessage().getString().equals(label)) {
-                button.onPress();
-                return;
-            }
-        }
-        // Fallback if the button could not be found
-        mc.level.disconnect();
-        mc.disconnect(new GenericMessageScreen(Component.translatable("menu.savingLevel")));
-        mc.setScreen(new TitleScreen());
     }
 
     /** Called when the connection closes for any reason. */
@@ -149,12 +220,12 @@ public final class ReplayPlayer {
     private float speed = 1.0F;
     private float accumulator;
 
-    private final List<Packet<?>> restore;
+    private final String worldId;
 
-    private ReplayPlayer(Minecraft mc, ReplayFile.Data data, List<Packet<?>> restore) {
+    private ReplayPlayer(Minecraft mc, ReplayFile.Data data, String worldId) {
         this.mc = mc;
         this.data = data;
-        this.restore = restore;
+        this.worldId = worldId;
     }
 
     public int position() {

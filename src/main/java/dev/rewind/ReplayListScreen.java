@@ -86,10 +86,21 @@ public class ReplayListScreen extends Screen {
             g.drawCenteredString(this.font, "No replays yet. Press the record key (F9) in a world to make one.",
                     this.width / 2, 60, 0xAAAAAA);
         } else {
-            boolean local = this.minecraft != null && this.minecraft.isLocalServer();
-            g.drawCenteredString(this.font,
-                    local ? "Click a replay to watch it." : "Open a singleplayer world first, then open this menu from inside it.",
-                    this.width / 2, 26, local ? 0xAAAAAA : 0xFF8080);
+            String note;
+            int color = 0xAAAAAA;
+            if (this.minecraft == null || this.minecraft.level == null) {
+                note = "Click a replay to watch it. It opens in a built-in flat replay world.";
+            } else if (this.minecraft.getSingleplayerServer() == null) {
+                note = "Leave the server first, replays are watched from a singleplayer world.";
+                color = 0xFF8080;
+            } else if (ReplayPlayer.HOST_ID.equals(this.minecraft.getSingleplayerServer()
+                    .getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).normalize().getFileName().toString())) {
+                note = "Click a replay to watch it.";
+            } else {
+                note = "Watching a replay leaves this world (friends get disconnected) and brings you back after.";
+                color = 0xFFCC66;
+            }
+            g.drawCenteredString(this.font, note, this.width / 2, 26, color);
         }
     }
 

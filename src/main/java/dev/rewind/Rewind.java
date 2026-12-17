@@ -29,6 +29,7 @@ public class Rewind {
         NeoForge.EVENT_BUS.addListener(Rewind::onLoggingIn);
         NeoForge.EVENT_BUS.addListener(Rewind::onLoggingOut);
         NeoForge.EVENT_BUS.addListener(Rewind::onPauseScreen);
+        NeoForge.EVENT_BUS.addListener(Rewind::onTitleScreen);
         NeoForge.EVENT_BUS.addListener(Rewind::onRenderGui);
     }
 
@@ -49,6 +50,14 @@ public class Rewind {
         Path saved = Recorder.stop();
         if (saved != null) LOGGER.info("[Rewind] Recording saved to {}", saved);
         ReplayPlayer.reset();
+    }
+
+    private static void onTitleScreen(ScreenEvent.Init.Post event) {
+        if (event.getScreen() instanceof net.minecraft.client.gui.screens.TitleScreen screen) {
+            event.addListener(Button.builder(Component.literal("Replays"),
+                            b -> Minecraft.getInstance().setScreen(new ReplayListScreen(screen)))
+                    .bounds(6, 6, 80, 20).build());
+        }
     }
 
     private static void onPauseScreen(ScreenEvent.Init.Post event) {
@@ -93,6 +102,8 @@ public class Rewind {
                 return;
             }
         }
+
+        ReplayPlayer.tickPending();
 
         if (mc.isPaused()) return;
 
