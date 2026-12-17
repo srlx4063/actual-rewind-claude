@@ -1,0 +1,11 @@
+{
+  "key.categories.rewind": "Rewind",
+  "key.rewind.record": "Start / Stop Recording",
+  "key.rewind.menu": "Open Replay Menu",
+  "key.rewind.pause": "Replay: Pause / Resume",
+  "key.rewind.back": "Replay: Skip Back",
+  "key.rewind.forward": "Replay: Skip Forward",
+  "key.rewind.slower": "Replay: Slower",
+  "key.rewind.faster": "Replay: Faster",
+  "key.rewind.exit": "Replay: Exit"
+}
